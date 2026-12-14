@@ -1,0 +1,7 @@
+sheet,row_number,external_id,raw_client,reason
+Заявки_Январь,4,EXT-1003,Мария Орлова,отсутствует телефон и email
+Заявки_Январь,5,EXT-1004,Олег Белов,некорректная дата (32.01.2026)
+Заявки_Январь,7,EXT-1006,Виктор Титов,некорректная сумма (-500)
+Leads_Feb_Export,3,EXT-1005,Elena Gromova,"дубликат external_id (EXT-1005 уже на листе Заявки_Январь, строка 6)"
+Leads_Feb_Export,4,,Alexey Voronov,отсутствует обязательный external_id
+Archive_VIP,5,EXT-1015,Ксения Мельник,"дубликат external_id (EXT-1015 уже на листе Archive_VIP, строка 3)"

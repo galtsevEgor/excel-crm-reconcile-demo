@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Сверка Excel перед импортом в CRM</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #F9F7ED; color: #162521; font-family: "Segoe UI", system-ui, sans-serif;
+    padding: 20px 28px 28px; line-height: 1.4;
+  }
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    background: #103943; color: #F9F7ED; padding: 14px 20px; border-radius: 12px;
+    border-left: 6px solid #71E7C5; margin-bottom: 16px;
+  }
+  .topbar h1 { font-size: 20px; font-weight: 700; letter-spacing: -0.3px; }
+  .topbar .meta { font-size: 12.5px; color: #BCE8E4; font-family: "Consolas", monospace; }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+  .kpi {
+    background: #FFFFFF; border: 1px solid #C8D5CF; border-top: 4px solid #194C3F;
+    border-radius: 10px; padding: 12px 14px;
+  }
+  .kpi.warn { border-top-color: #C94D2F; }
+  .kpi.crm { border-top-color: #1B82C5; }
+  .kpi-lbl { font-size: 12px; font-weight: 700; color: #43544F; text-transform: uppercase; letter-spacing: .04em; }
+  .kpi-val { font-size: 28px; font-weight: 700; color: #162521; margin-top: 2px; line-height: 1.1; }
+  .kpi-sub { font-size: 12px; color: #546661; margin-top: 4px; }
+  .card {
+    background: #FFFFFF; border: 1px solid #C8D5CF; border-radius: 10px;
+    margin-bottom: 16px; overflow: hidden; box-shadow: 0 4px 12px rgba(22, 37, 33, 0.05);
+  }
+  .card-hdr {
+    display: flex; align-items: center; justify-content: space-between;
+    background: #E7EFE8; border-bottom: 1px solid #C8D5CF; padding: 9px 14px;
+  }
+  .card-hdr h2 { font-size: 14.5px; font-weight: 700; color: #194C3F; }
+  .card-hdr span { font-size: 12px; font-family: "Consolas", monospace; color: #364B45; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th {
+    text-align: left; padding: 8px 11px; background: #F5F7F5; color: #364B45;
+    border-bottom: 1px solid #DCE7E5; font-size: 11.5px; text-transform: uppercase; letter-spacing: .03em;
+  }
+  td { padding: 7px 11px; border-bottom: 1px solid #ECF1EE; vertical-align: middle; }
+  tr:last-child td { border-bottom: none; }
+  td.num { text-align: right; font-family: "Consolas", monospace; }
+  code { font-family: "Consolas", monospace; font-size: 12px; color: #102F39; }
+  .badge {
+    display: inline-block; padding: 2px 8px; border-radius: 5px;
+    font-size: 11.5px; font-weight: 600; font-family: "Consolas", monospace;
+  }
+  .badge-ready { background: #E7EFE8; color: #194C3F; border: 1px solid #C8D5CF; }
+  .badge-crm { background: #E6F2FA; color: #125E8A; border: 1px solid #BCD9EE; }
+  .badge-sheet { background: #F1F6F5; color: #203F48; border: 1px solid #DCE7E5; }
+  .badge-warn { background: #FDECE8; color: #A63318; border: 1px solid #F5C6BA; font-family: "Segoe UI", sans-serif; }
+  .idemp-box {
+    background: #E7EFE8; border: 1px solid #C8D5CF; border-left: 5px solid #194C3F;
+    border-radius: 8px; padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; gap: 16px;
+  }
+  .idemp-box b { color: #194C3F; font-size: 13.5px; }
+  .idemp-box p { font-size: 12.5px; color: #2D3F3A; margin-top: 2px; }
+  .empty { text-align: center; color: #546661; padding: 16px; }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <div>
+      <h1>Сверка многолистового Excel перед импортом в CRM</h1>
+      <div class="meta">Вход: client_export_messy.xlsx · БД: existing_crm_db.sqlite · Листов: 3 · Пустых строк пропущено: 1</div>
+    </div>
+    <div class="meta">Pass 1 + Pass 2 · SQLite &amp; Python</div>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi">
+      <div class="kpi-lbl">Всего строк данных</div>
+      <div class="kpi-val">20</div>
+      <div class="kpi-sub">Объединено из 3 листов с разными шапками</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-lbl">Готово к импорту</div>
+      <div class="kpi-val">11</div>
+      <div class="kpi-sub">Выгружено в <code>crm_import_ready.csv</code></div>
+    </div>
+    <div class="kpi crm">
+      <div class="kpi-lbl">Уже в CRM</div>
+      <div class="kpi-val">3</div>
+      <div class="kpi-sub">Найдены по <code>external_id</code> (без дублей)</div>
+    </div>
+    <div class="kpi warn">
+      <div class="kpi-lbl">Спорные строки</div>
+      <div class="kpi-val">6</div>
+      <div class="kpi-sub">Вынесены в <code>disputed_rows.csv</code> для клиента</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-hdr">
+      <h2>Готовые к импорту записи (<code>crm_import_ready.csv</code>)</h2>
+      <span>Стандартизированы даты ISO, телефоны и бюджет</span>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>External ID</th><th>Клиент</th><th>Телефон</th><th>Email</th>
+          <th>Дата (ISO)</th><th>Сумма</th><th>Услуга</th><th>Источник</th>
+        </tr>
+      </thead>
+      <tbody><tr><td><code>EXT-1001</code></td><td><b>Анна Лескова</b></td><td><code>+12025550104</code></td><td>anna.leskova@demo.example</td><td><code>2026-01-15</code></td><td class='num'>1250.50</td><td>Аудит CRM</td><td><span class='badge badge-ready'>Заявки_Январь:row 2</span></td></tr>
+<tr><td><code>EXT-1005</code></td><td><b>Елена Громова</b></td><td><code>+12025550133</code></td><td>elena.gromova@demo.example</td><td><code>2026-01-22</code></td><td class='num'>2100.00</td><td>RAG-поиск Dify</td><td><span class='badge badge-ready'>Заявки_Январь:row 6</span></td></tr>
+<tr><td><code>EXT-1007</code></td><td><b>Дарья Крылова</b></td><td><code>+12025550152</code></td><td>darya.krylova@demo.example</td><td><code>2026-01-27</code></td><td class='num'>1890.00</td><td>Импорт базы</td><td><span class='badge badge-ready'>Заявки_Январь:row 8</span></td></tr>
+<tr><td><code>EXT-1008</code></td><td><b>Павел Смирнов</b></td><td><code>+12025550160</code></td><td>pavel.smirnov@demo.example</td><td><code>2026-01-29</code></td><td class='num'>640.25</td><td>Выгрузка аналитики</td><td><span class='badge badge-ready'>Заявки_Январь:row 9</span></td></tr>
+<tr><td><code>EXT-1010</code></td><td><b>Sofia Kim</b></td><td><code>+12025550144</code></td><td>sofia.kim@demo.example</td><td><code>2026-02-19</code></td><td class='num'>1320.00</td><td>Telegram Bot</td><td><span class='badge badge-ready'>Leads_Feb_Export:row 5</span></td></tr>
+<tr><td><code>EXT-1011</code></td><td><b>Nikita Sorokin</b></td><td><code>+12025550175</code></td><td>-</td><td><code>2026-02-19</code></td><td class='num'>1540.50</td><td>API Integration</td><td><span class='badge badge-ready'>Leads_Feb_Export:row 6</span></td></tr>
+<tr><td><code>EXT-1012</code></td><td><b>Alina Zhukova</b></td><td><code>-</code></td><td>alina.zhukova@demo.example</td><td><code>2026-02-22</code></td><td class='num'>920.00</td><td>Excel Export</td><td><span class='badge badge-ready'>Leads_Feb_Export:row 7</span></td></tr>
+<tr><td><code>EXT-1013</code></td><td><b>Roman Levin</b></td><td><code>+12025550181</code></td><td>roman.levin@demo.example</td><td><code>2026-02-25</code></td><td class='num'>1750.00</td><td>Portal Sync</td><td><span class='badge badge-ready'>Leads_Feb_Export:row 8</span></td></tr>
+<tr><td><code>EXT-1015</code></td><td><b>Ксения Мельник</b></td><td><code>+12025550190</code></td><td>kseniya.melnik@demo.example</td><td><code>2026-03-03</code></td><td class='num'>2450.00</td><td>Мини-приложение</td><td><span class='badge badge-ready'>Archive_VIP:row 3</span></td></tr>
+<tr><td><code>EXT-1016</code></td><td><b>Максим Фомин</b></td><td><code>+12025550194</code></td><td>maxim.fomin@demo.example</td><td><code>2026-03-05</code></td><td class='num'>1680.00</td><td>Отчётность</td><td><span class='badge badge-ready'>Archive_VIP:row 6</span></td></tr>
+<tr><td><code>EXT-1017</code></td><td><b>Полина Зайцева</b></td><td><code>+12025550198</code></td><td>polina.zaitseva@demo.example</td><td><code>2026-03-08</code></td><td class='num'>1190.50</td><td>Проверка базы</td><td><span class='badge badge-ready'>Archive_VIP:row 7</span></td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <div class="card-hdr">
+      <h2>Уже существующие в базе CRM (второй проход сверки)</h2>
+      <span>Повторная загрузка защищена ключом <code>UNIQUE(external_id)</code></span>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>CRM ID</th><th>External ID</th><th>Клиент</th><th>Телефон</th>
+          <th>Дата</th><th>Услуга</th><th>Строка в Excel</th>
+        </tr>
+      </thead>
+      <tbody><tr><td><span class='badge badge-crm'>CRM-001</span></td><td><code>EXT-1002</code></td><td><b>Илья Соколов</b></td><td><code>+12025550112</code></td><td><code>2026-01-18</code></td><td>Настройка n8n</td><td>Заявки_Январь:row 3</td></tr>
+<tr><td><span class='badge badge-crm'>CRM-002</span></td><td><code>EXT-1009</code></td><td><b>Vera Pavlova</b></td><td><code>+12025550168</code></td><td><code>2026-02-14</code></td><td>CRM Routing</td><td>Leads_Feb_Export:row 2</td></tr>
+<tr><td><span class='badge badge-crm'>CRM-003</span></td><td><code>EXT-1014</code></td><td><b>Сергей Морозов</b></td><td><code>+12025550185</code></td><td><code>2026-03-01</code></td><td>Комплексная CRM</td><td>Archive_VIP:row 2</td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="card" id="disputed-section">
+    <div class="card-hdr">
+      <h2>Спорные строки на уточнение клиенту (<code>disputed_rows.csv</code>)</h2>
+      <span>Точные координаты: лист, номер строки и причина отклонения</span>
+    </div>
+    <table>
+      <thead>
+        <tr><th>Лист Excel</th><th>Строка</th><th>External ID</th><th>Клиент в исходнике</th><th>Причина отклонения</th></tr>
+      </thead>
+      <tbody><tr><td><span class='badge badge-sheet'>Заявки_Январь</span></td><td class='num'><b>4</b></td><td><code>EXT-1003</code></td><td>Мария Орлова</td><td><span class='badge badge-warn'>отсутствует телефон и email</span></td></tr>
+<tr><td><span class='badge badge-sheet'>Заявки_Январь</span></td><td class='num'><b>5</b></td><td><code>EXT-1004</code></td><td>Олег Белов</td><td><span class='badge badge-warn'>некорректная дата (32.01.2026)</span></td></tr>
+<tr><td><span class='badge badge-sheet'>Заявки_Январь</span></td><td class='num'><b>7</b></td><td><code>EXT-1006</code></td><td>Виктор Титов</td><td><span class='badge badge-warn'>некорректная сумма (-500)</span></td></tr>
+<tr><td><span class='badge badge-sheet'>Leads_Feb_Export</span></td><td class='num'><b>3</b></td><td><code>EXT-1005</code></td><td>Elena Gromova</td><td><span class='badge badge-warn'>дубликат external_id (EXT-1005 уже на листе Заявки_Январь, строка 6)</span></td></tr>
+<tr><td><span class='badge badge-sheet'>Leads_Feb_Export</span></td><td class='num'><b>4</b></td><td><code>-</code></td><td>Alexey Voronov</td><td><span class='badge badge-warn'>отсутствует обязательный external_id</span></td></tr>
+<tr><td><span class='badge badge-sheet'>Archive_VIP</span></td><td class='num'><b>5</b></td><td><code>EXT-1015</code></td><td>Ксения Мельник</td><td><span class='badge badge-warn'>дубликат external_id (EXT-1015 уже на листе Archive_VIP, строка 3)</span></td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="idemp-box">
+    <div>
+      <b>Идемпотентный контроль повторного импорта (--apply + Pass 2)</b>
+      <p>При применении импорта новые <code>11</code> записей получают идентификаторы в таблице <code>crm_records</code>. Повторный прогон по тому же файлу покажет <code>ready_to_import = 0</code> и не создаст ни одного дубля.</p>
+    </div>
+    <div class="badge badge-ready">applied_now: 0</div>
+  </div>
+</body>
+</html>

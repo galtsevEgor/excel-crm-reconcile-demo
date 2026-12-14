@@ -1,0 +1,21 @@
+sheet,row_number,external_id,status,crm_id,reason
+Заявки_Январь,2,EXT-1001,ready_to_import,,
+Заявки_Январь,3,EXT-1002,already_in_crm,CRM-001,
+Заявки_Январь,4,EXT-1003,disputed,,отсутствует телефон и email
+Заявки_Январь,5,EXT-1004,disputed,,некорректная дата (32.01.2026)
+Заявки_Январь,6,EXT-1005,ready_to_import,,
+Заявки_Январь,7,EXT-1006,disputed,,некорректная сумма (-500)
+Заявки_Январь,8,EXT-1007,ready_to_import,,
+Заявки_Январь,9,EXT-1008,ready_to_import,,
+Leads_Feb_Export,2,EXT-1009,already_in_crm,CRM-002,
+Leads_Feb_Export,3,EXT-1005,disputed,,"дубликат external_id (EXT-1005 уже на листе Заявки_Январь, строка 6)"
+Leads_Feb_Export,4,,disputed,,отсутствует обязательный external_id
+Leads_Feb_Export,5,EXT-1010,ready_to_import,,
+Leads_Feb_Export,6,EXT-1011,ready_to_import,,
+Leads_Feb_Export,7,EXT-1012,ready_to_import,,
+Leads_Feb_Export,8,EXT-1013,ready_to_import,,
+Archive_VIP,2,EXT-1014,already_in_crm,CRM-003,
+Archive_VIP,3,EXT-1015,ready_to_import,,
+Archive_VIP,5,EXT-1015,disputed,,"дубликат external_id (EXT-1015 уже на листе Archive_VIP, строка 3)"
+Archive_VIP,6,EXT-1016,ready_to_import,,
+Archive_VIP,7,EXT-1017,ready_to_import,,

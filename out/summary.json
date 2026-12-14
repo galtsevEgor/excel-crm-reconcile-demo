@@ -1,0 +1,11 @@
+{
+  "input_file": "client_export_messy.xlsx",
+  "db_file": "existing_crm_db.sqlite",
+  "sheets_processed": 3,
+  "blank_rows_skipped": 1,
+  "total_rows": 20,
+  "ready_to_import": 11,
+  "already_in_crm": 3,
+  "disputed": 6,
+  "applied_to_db": 0
+}

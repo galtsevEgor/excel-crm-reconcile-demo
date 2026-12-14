@@ -1,0 +1,12 @@
+external_id,client_name,phone_e164,email,created_at,amount,service,source_ref
+EXT-1001,Анна Лескова,+12025550104,anna.leskova@demo.example,2026-01-15,1250.5,Аудит CRM,Заявки_Январь:row 2
+EXT-1005,Елена Громова,+12025550133,elena.gromova@demo.example,2026-01-22,2100.0,RAG-поиск Dify,Заявки_Январь:row 6
+EXT-1007,Дарья Крылова,+12025550152,darya.krylova@demo.example,2026-01-27,1890.0,Импорт базы,Заявки_Январь:row 8
+EXT-1008,Павел Смирнов,+12025550160,pavel.smirnov@demo.example,2026-01-29,640.25,Выгрузка аналитики,Заявки_Январь:row 9
+EXT-1010,Sofia Kim,+12025550144,sofia.kim@demo.example,2026-02-19,1320.0,Telegram Bot,Leads_Feb_Export:row 5
+EXT-1011,Nikita Sorokin,+12025550175,,2026-02-19,1540.5,API Integration,Leads_Feb_Export:row 6
+EXT-1012,Alina Zhukova,,alina.zhukova@demo.example,2026-02-22,920.0,Excel Export,Leads_Feb_Export:row 7
+EXT-1013,Roman Levin,+12025550181,roman.levin@demo.example,2026-02-25,1750.0,Portal Sync,Leads_Feb_Export:row 8
+EXT-1015,Ксения Мельник,+12025550190,kseniya.melnik@demo.example,2026-03-03,2450.0,Мини-приложение,Archive_VIP:row 3
+EXT-1016,Максим Фомин,+12025550194,maxim.fomin@demo.example,2026-03-05,1680.0,Отчётность,Archive_VIP:row 6
+EXT-1017,Полина Зайцева,+12025550198,polina.zaitseva@demo.example,2026-03-08,1190.5,Проверка базы,Archive_VIP:row 7
