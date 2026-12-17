@@ -4,6 +4,8 @@
 
 **Python-пайплайн на `openpyxl` и `sqlite3`, который объединяет многолистовые выгрузки с разными шапками, нормализует данные, формирует отчёт по спорным строкам и сверяется с базой CRM в два прохода**
 
+[![CI](https://github.com/galtsevEgor/excel-crm-reconcile-demo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/galtsevEgor/excel-crm-reconcile-demo/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-194C3F?style=flat-square)](LICENSE)
 ![Python 3](https://img.shields.io/badge/Python-3%20%2B%20unittest-194C3F?style=flat-square&logo=python&logoColor=white)
 ![openpyxl](https://img.shields.io/badge/openpyxl-Multi--Sheet%20Excel-181715?style=flat-square)
 ![SQLite](https://img.shields.io/badge/SQLite-Idempotent%20Reconcile-181715?style=flat-square&logo=sqlite&logoColor=white)
