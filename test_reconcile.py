@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from generate_sample_data import generate
-from reconcile_excel import reconcile
+from reconcile_excel import apply_ready_rows, reconcile
 
 
 class ReconcileExcelTest(unittest.TestCase):
@@ -17,6 +17,40 @@ class ReconcileExcelTest(unittest.TestCase):
 
     def tearDown(self) -> None:
         shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_csv_dialects_bom_and_non_finite_values(self):
+        for delimiter in [",", ";", "\t"]:
+            with self.subTest(delimiter=delimiter):
+                source = self.tmp / "rows.csv"
+                with source.open("w", encoding="utf-8-sig", newline="") as fh:
+                    writer = csv.writer(fh, delimiter=delimiter)
+                    writer.writerow(["id", "name", "phone", "email", "date", "amount", "service"])
+                    for i, amount in enumerate(["15,90", "nan", "inf", "-inf"]):
+                        writer.writerow([i, "Fox, Ada", "", "test@example.org", "2026-01-01", amount, "IT"])
+                result = reconcile(source, self.db, self.out_dir)
+                self.assertEqual((result["ready_to_import"], result["disputed"]), (1, 3))
+
+    def test_malformed_input_never_partially_applies(self):
+        source = self.tmp / "bad.csv"
+        for line, expected_error in [
+            ("short,row", "bad:3"),
+            ("", "Duplicate column"),
+        ]:
+            extra = ",external_id" if not line else ""
+            source.write_text(f"id,name,phone,email,date,amount,service{extra}\n"
+                              f"abc,A,,test@example.org,2026-01-01,17,IT\n{line}", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, expected_error):
+                reconcile(source, self.db, self.out_dir, apply_changes=True)
+            with sqlite3.connect(self.db) as conn:
+                self.assertEqual(conn.execute("SELECT count(*) FROM crm_records").fetchone()[0], 3)
+
+    def test_constraint_failure_rolls_back_entire_batch(self):
+        row = dict(external_id="valid", client_name="Demo", phone_e164="", email="a@example.org",
+                   service="IT", amount=10, created_at="2026-01-01")
+        with self.assertRaises(sqlite3.IntegrityError):
+            apply_ready_rows(self.db, [row, dict(row, external_id="invalid", client_name=None)])
+        with sqlite3.connect(self.db) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM crm_records").fetchone()[0], 3)
 
     def test_pass1_counts_normalization_and_disputes(self) -> None:
         summary = reconcile(self.xlsx, self.db, self.out_dir, apply_changes=False)

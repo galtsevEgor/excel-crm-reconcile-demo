@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Clean multi-sheet Excel exports, report disputed rows, and reconcile against SQLite CRM."""
+"""Clean Excel or CSV exports, report disputed rows, and reconcile against SQLite CRM."""
 
 import argparse
 import csv
+import math
+from contextlib import closing
 import html
 import json
 import re
@@ -50,7 +52,9 @@ def map_headers(header_row: tuple) -> dict[str, int]:
     for idx, cell in enumerate(header_row):
         norm = clean_str(cell).lower()
         for target, aliases in COLUMN_ALIASES.items():
-            if norm in aliases and target not in mapping:
+            if norm in aliases:
+                if target in mapping:
+                    raise ValueError(f"Duplicate column for {target}")
                 mapping[target] = idx
     required_cols = {"external_id", "client_name", "phone", "email", "created_at", "amount", "service"}
     missing = sorted(required_cols - set(mapping.keys()))
@@ -118,19 +122,15 @@ def normalize_amount(raw) -> tuple[float | None, str | None]:
             val = round(float(txt), 2)
         except ValueError:
             return None, f"нечисловая сумма ({clean_str(raw)})"
-    if val <= 0:
+    if not math.isfinite(val) or val <= 0:
         return None, f"некорректная сумма ({val:g})"
     return val, None
 
 
-def fetch_existing_crm(db_path: Path) -> dict[str, dict]:
-    conn = sqlite3.connect(db_path)
-    conn.row_factory = sqlite3.Row
+def fetch_existing_crm(db_path: Path) -> dict[str, str]:
+    conn = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)
     try:
-        rows = conn.execute(
-            "SELECT crm_id, external_id, client_name, phone_e164, email, service, amount, created_at, imported_at FROM crm_records"
-        ).fetchall()
-        return {r["external_id"]: dict(r) for r in rows}
+        return dict(conn.execute("SELECT external_id, crm_id FROM crm_records"))
     finally:
         conn.close()
 
@@ -141,6 +141,8 @@ def apply_ready_rows(db_path: Path, ready_rows: list[dict]) -> int:
     conn = sqlite3.connect(db_path)
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
+        # Serialize allocation of CRM IDs with the insert transaction.
+        conn.execute("BEGIN IMMEDIATE")
         existing_nums = [
             int(r[0].split("-")[1])
             for r in conn.execute("SELECT crm_id FROM crm_records WHERE crm_id LIKE 'CRM-%'").fetchall()
@@ -152,9 +154,10 @@ def apply_ready_rows(db_path: Path, ready_rows: list[dict]) -> int:
             crm_id = f"CRM-{next_num:03d}"
             cur = conn.execute(
                 """
-                INSERT OR IGNORE INTO crm_records (
+                INSERT INTO crm_records (
                     crm_id, external_id, client_name, phone_e164, email, service, amount, created_at, imported_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(external_id) DO NOTHING
                 """,
                 (
                     crm_id,
@@ -179,6 +182,11 @@ def apply_ready_rows(db_path: Path, ready_rows: list[dict]) -> int:
 
 
 def build_html_report(summary: dict, ready: list[dict], existing: list[dict], disputed: list[dict]) -> str:
+    # Keep the preview usable for large exports. CSV files contain every row.
+    limit = 100
+    preview = ("Показаны первые 100 строк каждого раздела. Полные данные доступны в CSV."
+               if max(map(len, (ready, existing, disputed))) > limit else "")
+    ready, existing, disputed = ready[:limit], existing[:limit], disputed[:limit]
     ready_trs = "\n".join(
         f"<tr>"
         f"<td><code>{html.escape(r['external_id'])}</code></td>"
@@ -290,6 +298,7 @@ def build_html_report(summary: dict, ready: list[dict], existing: list[dict], di
     <div class="meta">Pass 1 + Pass 2 · SQLite &amp; Python</div>
   </div>
 
+  {preview}
   <div class="kpis">
     <div class="kpi">
       <div class="kpi-lbl">Всего строк данных</div>
@@ -369,9 +378,26 @@ def build_html_report(summary: dict, ready: list[dict], existing: list[dict], di
 </html>"""
 
 
+def input_sheets(path: Path):
+    if path.suffix.lower() == ".csv":
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            header = stream.readline()
+            if not header:
+                raise ValueError("Empty CSV")
+            dialect = csv.Sniffer().sniff(header, delimiters=",;\t")
+            stream.seek(0)
+            yield path.stem, csv.reader(stream, dialect=dialect, strict=True)
+    elif path.suffix.lower() == ".xlsx":
+        with closing(load_workbook(path, data_only=True, read_only=True)) as book:
+            for sheet in book:
+                yield sheet.title, sheet.iter_rows(values_only=True)
+    else:
+        raise ValueError("Expected a .csv or .xlsx file")
+
+
 def reconcile(input_xlsx: Path, db_path: Path, out_dir: Path, apply_changes: bool = False) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
-    wb = load_workbook(input_xlsx, data_only=True)
+    sheets_processed = 0
     existing_crm = fetch_existing_crm(db_path)
 
     seen_external_ids: dict[str, str] = {}
@@ -382,129 +408,131 @@ def reconcile(input_xlsx: Path, db_path: Path, out_dir: Path, apply_changes: boo
     blank_rows_skipped = 0
     total_rows = 0
 
-    for sheet_name in wb.sheetnames:
-        ws = wb[sheet_name]
-        rows_iter = ws.iter_rows(values_only=True)
-        try:
-            header_row = next(rows_iter)
-        except StopIteration:
-            continue
-        col_map = map_headers(header_row)
-
-        for row_num, raw_row in enumerate(rows_iter, start=2):
-            if not any(clean_str(cell) != "" for cell in raw_row):
-                blank_rows_skipped += 1
+    with closing(input_sheets(input_xlsx)) as sheets:
+        for sheet_name, rows_iter in sheets:
+            sheets_processed += 1
+            try:
+                header_row = next(rows_iter)
+            except StopIteration:
                 continue
+            col_map = map_headers(header_row)
 
-            total_rows += 1
-            raw_ext = clean_str(raw_row[col_map["external_id"]])
-            raw_name = clean_str(raw_row[col_map["client_name"]])
-            raw_phone = raw_row[col_map["phone"]]
-            raw_email = raw_row[col_map["email"]]
-            raw_date = raw_row[col_map["created_at"]]
-            raw_amount = raw_row[col_map["amount"]]
-            raw_service = clean_str(raw_row[col_map["service"]])
+            for row_num, raw_row in enumerate(rows_iter, start=2):
+                if not any(clean_str(cell) != "" for cell in raw_row):
+                    blank_rows_skipped += 1
+                    continue
 
-            reasons: list[str] = []
-            if not raw_ext:
-                reasons.append("отсутствует обязательный external_id")
-            elif raw_ext in seen_external_ids:
-                first_sheet, first_row = seen_external_ids[raw_ext].split(":", 1)
-                reasons.append(f"дубликат external_id ({raw_ext} уже на листе {first_sheet}, строка {first_row})")
-            else:
-                seen_external_ids[raw_ext] = f"{sheet_name}:{row_num}"
+                if len(raw_row) != len(header_row):
+                    raise ValueError(f"{sheet_name}:{row_num}: expected {len(header_row)} fields, got {len(raw_row)}")
+                total_rows += 1
+                raw_ext = clean_str(raw_row[col_map["external_id"]])
+                raw_name = clean_str(raw_row[col_map["client_name"]])
+                raw_phone = raw_row[col_map["phone"]]
+                raw_email = raw_row[col_map["email"]]
+                raw_date = raw_row[col_map["created_at"]]
+                raw_amount = raw_row[col_map["amount"]]
+                raw_service = clean_str(raw_row[col_map["service"]])
 
-            if not raw_name:
-                reasons.append("отсутствует имя клиента")
+                reasons: list[str] = []
+                if not raw_ext:
+                    reasons.append("отсутствует обязательный external_id")
+                elif raw_ext in seen_external_ids:
+                    first_sheet, first_row = seen_external_ids[raw_ext].split(":", 1)
+                    reasons.append(f"дубликат external_id ({raw_ext} уже на листе {first_sheet}, строка {first_row})")
+                else:
+                    seen_external_ids[raw_ext] = f"{sheet_name}:{row_num}"
 
-            phone_e164, phone_err = normalize_phone(raw_phone)
-            email_norm, email_err = normalize_email(raw_email)
-            if phone_err:
-                reasons.append(phone_err)
-            if email_err:
-                reasons.append(email_err)
-            if not phone_e164 and not email_norm and not phone_err and not email_err:
-                reasons.append("отсутствует телефон и email")
+                if not raw_name:
+                    reasons.append("отсутствует имя клиента")
 
-            date_iso, date_err = normalize_date(raw_date)
-            if date_err:
-                reasons.append(date_err)
+                phone_e164, phone_err = normalize_phone(raw_phone)
+                email_norm, email_err = normalize_email(raw_email)
+                if phone_err:
+                    reasons.append(phone_err)
+                if email_err:
+                    reasons.append(email_err)
+                if not phone_e164 and not email_norm and not phone_err and not email_err:
+                    reasons.append("отсутствует телефон и email")
 
-            amount_val, amount_err = normalize_amount(raw_amount)
-            if amount_err:
-                reasons.append(amount_err)
+                date_iso, date_err = normalize_date(raw_date)
+                if date_err:
+                    reasons.append(date_err)
 
-            if not raw_service:
-                reasons.append("отсутствует услуга")
+                amount_val, amount_err = normalize_amount(raw_amount)
+                if amount_err:
+                    reasons.append(amount_err)
 
-            source_ref = f"{sheet_name}:row {row_num}"
-            if reasons:
-                reason_text = "; ".join(reasons)
-                item = {
-                    "sheet": sheet_name,
-                    "row_number": row_num,
-                    "external_id": raw_ext,
-                    "raw_client": raw_name,
-                    "reason": reason_text,
-                }
-                disputed.append(item)
-                audit_rows.append({
-                    "sheet": sheet_name,
-                    "row_number": row_num,
-                    "external_id": raw_ext,
-                    "status": "disputed",
-                    "crm_id": "",
-                    "reason": reason_text,
-                })
-                continue
+                if not raw_service:
+                    reasons.append("отсутствует услуга")
 
-            if raw_ext in existing_crm:
-                crm_id = existing_crm[raw_ext]["crm_id"]
-                already.append({
-                    "crm_id": crm_id,
-                    "external_id": raw_ext,
-                    "client_name": raw_name,
-                    "phone_e164": phone_e164,
-                    "email": email_norm,
-                    "created_at": date_iso,
-                    "amount": amount_val,
-                    "service": raw_service,
-                    "source_ref": source_ref,
-                })
-                audit_rows.append({
-                    "sheet": sheet_name,
-                    "row_number": row_num,
-                    "external_id": raw_ext,
-                    "status": "already_in_crm",
-                    "crm_id": crm_id,
-                    "reason": "",
-                })
-            else:
-                ready.append({
-                    "external_id": raw_ext,
-                    "client_name": raw_name,
-                    "phone_e164": phone_e164,
-                    "email": email_norm,
-                    "created_at": date_iso,
-                    "amount": amount_val,
-                    "service": raw_service,
-                    "source_ref": source_ref,
-                })
-                audit_rows.append({
-                    "sheet": sheet_name,
-                    "row_number": row_num,
-                    "external_id": raw_ext,
-                    "status": "ready_to_import",
-                    "crm_id": "",
-                    "reason": "",
-                })
+                source_ref = f"{sheet_name}:row {row_num}"
+                if reasons:
+                    reason_text = "; ".join(reasons)
+                    item = {
+                        "sheet": sheet_name,
+                        "row_number": row_num,
+                        "external_id": raw_ext,
+                        "raw_client": raw_name,
+                        "reason": reason_text,
+                    }
+                    disputed.append(item)
+                    audit_rows.append({
+                        "sheet": sheet_name,
+                        "row_number": row_num,
+                        "external_id": raw_ext,
+                        "status": "disputed",
+                        "crm_id": "",
+                        "reason": reason_text,
+                    })
+                    continue
+
+                if raw_ext in existing_crm:
+                    crm_id = existing_crm[raw_ext]
+                    already.append({
+                        "crm_id": crm_id,
+                        "external_id": raw_ext,
+                        "client_name": raw_name,
+                        "phone_e164": phone_e164,
+                        "email": email_norm,
+                        "created_at": date_iso,
+                        "amount": amount_val,
+                        "service": raw_service,
+                        "source_ref": source_ref,
+                    })
+                    audit_rows.append({
+                        "sheet": sheet_name,
+                        "row_number": row_num,
+                        "external_id": raw_ext,
+                        "status": "already_in_crm",
+                        "crm_id": crm_id,
+                        "reason": "",
+                    })
+                else:
+                    ready.append({
+                        "external_id": raw_ext,
+                        "client_name": raw_name,
+                        "phone_e164": phone_e164,
+                        "email": email_norm,
+                        "created_at": date_iso,
+                        "amount": amount_val,
+                        "service": raw_service,
+                        "source_ref": source_ref,
+                    })
+                    audit_rows.append({
+                        "sheet": sheet_name,
+                        "row_number": row_num,
+                        "external_id": raw_ext,
+                        "status": "ready_to_import",
+                        "crm_id": "",
+                        "reason": "",
+                    })
 
     applied_count = apply_ready_rows(db_path, ready) if apply_changes else 0
 
     summary = {
         "input_file": input_xlsx.name,
         "db_file": db_path.name,
-        "sheets_processed": len(wb.sheetnames),
+        "sheets_processed": sheets_processed,
         "blank_rows_skipped": blank_rows_skipped,
         "total_rows": total_rows,
         "ready_to_import": len(ready),
@@ -540,8 +568,8 @@ def reconcile(input_xlsx: Path, db_path: Path, out_dir: Path, apply_changes: boo
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Clean multi-sheet Excel exports and reconcile against CRM SQLite.")
-    parser.add_argument("--input", required=True, help="Path to input .xlsx workbook")
+    parser = argparse.ArgumentParser(description="Clean Excel or CSV exports and reconcile against CRM SQLite.")
+    parser.add_argument("--input", required=True, help="Path to input .xlsx workbook or UTF-8 CSV")
     parser.add_argument("--db", required=True, help="Path to SQLite CRM database")
     parser.add_argument("--out", default="out", help="Output directory")
     parser.add_argument("--apply", action="store_true", help="Insert ready_to_import rows into SQLite idempotently")
